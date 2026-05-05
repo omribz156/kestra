@@ -24,29 +24,39 @@ service WorkerControllerService {
   rpc sendWorkerLogEntries(OpaqueData) returns (OpaqueData);
 }
 
-// Worker -> Controller: Request for jobs with optional ACKs for previously received jobs
+// Worker -> Controller: Request for jobs and signals about previously dispatched jobs.
 message WorkerJobRequest {
   RequestOrResponseHeader header = 1;
-  
+
   // Number of jobs the worker can accept right now (based on local queue capacity)
   int32 permits = 2;
-  
-  // UIDs of jobs that were successfully received (ACK for receipt, not completion).
-  // These are used for controller-side memory cleanup only.
-  repeated string acknowledgedJobIds = 3;
-  
+
+  // Tag 3 previously carried `acknowledgedJobIds` (receipt-ACK). It was retired when
+  // the controller moved bucket release to completion: receipt no longer carried any
+  // semantics, so the field is dead bytes on the wire. The tag stays reserved so it
+  // can never be reused with different semantics.
+  reserved 3;
+  reserved "acknowledgedJobIds";
+
   // Worker connection info - only required in the first message of the stream
   optional WorkerConnectionInfo connectionInfo = 4;
+
+  // UIDs of jobs that reached a terminal state on the worker. The owning controller
+  // releases the queue-bucket slot reserved for the job, so per-queue reservations
+  // hold across the whole job lifetime rather than only until receipt.
+  // The WorkerTaskResult itself still travels via sendWorkerTaskResults; this field
+  // is a lightweight signal piggy-backed on the bidi stream.
+  repeated string completedJobIds = 5;
 }
 
 // Worker connection information sent in the first request
 message WorkerConnectionInfo {
   // Unique identifier for this worker instance
   string workerId = 1;
-  
-  // Worker group this worker belongs to (absent or empty means default group)
-  optional string workerGroup = 2;
-  
+
+  // Worker group ID used to resolve worker queue subscriptions.
+  string worker_group_id = 2;
+
   // Maximum concurrent jobs this worker can handle (based on thread count)
   int32 maxConcurrency = 3;
 }
